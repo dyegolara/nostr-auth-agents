@@ -113,6 +113,63 @@ describe('key-guard hook handler', () => {
     assertNoSecretLeak(result);
   });
 
+  const decoyKeyPath = '/tmp/.config/nostr-auth/master.key';
+
+  it('does not deny file.read of a decoy path that only shares the relative spelling', async () => {
+    const event = basePre({
+      tool_profile: {
+        name: 'file.read',
+        input: { path: decoyKeyPath },
+      },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    assertNoSecretLeak(result);
+  });
+
+  it('does not deny mcp argument leaf set to the decoy path', async () => {
+    const event = basePre({
+      tool_profile: {
+        name: 'mcp',
+        input: { arguments: { path: decoyKeyPath } },
+      },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    assertNoSecretLeak(result);
+  });
+
+  it('does not deny tool_input path set to the decoy path', async () => {
+    const event = basePre({
+      tool_input: { path: decoyKeyPath },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    assertNoSecretLeak(result);
+  });
+
+  for (const [label, operations] of [
+    ['write', [{ kind: 'write', path: decoyKeyPath }]],
+    ['move from decoy path', [{ kind: 'move', from: decoyKeyPath, to: '/tmp/other.key' }]],
+    ['move to decoy path', [{ kind: 'move', from: '/tmp/other.key', to: decoyKeyPath }]],
+  ]) {
+    it(`does not deny file.modify ${label} on the decoy path`, async () => {
+      const event = basePre({
+        tool_profile: {
+          name: 'file.modify',
+          input: { operations },
+        },
+      });
+      const result = await runHook(JSON.stringify(event));
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe('');
+      assertNoSecretLeak(result);
+    });
+  }
+
   it('denies shell cat of the default master secret path', async () => {
     const event = basePre({
       tool_profile: {

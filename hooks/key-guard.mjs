@@ -130,27 +130,16 @@ function keyPathValueMatches(val) {
   return resolved === defaultKeyPath();
 }
 
-function parseKeyfileValues(text) {
+function walkKeyfileValues(text) {
   const values = [];
   const re = new RegExp(KEYFILE_VALUE_PATTERN.source, KEYFILE_VALUE_PATTERN.flags);
-  let m;
-  while ((m = re.exec(text || '')) !== null) {
-    values.push(m[2] ?? m[3] ?? m[4] ?? '');
-  }
-  return values;
-}
-
-function allKeyPathRefsAreKeyfileValues(text) {
-  let remainder = text || '';
-  remainder = remainder.replace(
-    new RegExp(KEYFILE_VALUE_PATTERN.source, KEYFILE_VALUE_PATTERN.flags),
-    (match, _q, d1, d2, bare) => {
-      const val = d1 ?? d2 ?? bare ?? '';
-      if (keyPathValueMatches(val)) return ' ';
-      return match;
-    },
-  );
-  return !referencesKeyPath(remainder);
+  const remainder = (text || '').replace(re, (match, _q, d1, d2, bare) => {
+    const val = d1 ?? d2 ?? bare ?? '';
+    values.push(val);
+    if (keyPathValueMatches(val)) return ' ';
+    return match;
+  });
+  return { values, remainder };
 }
 
 function signerKeyfileException(text) {
@@ -159,8 +148,9 @@ function signerKeyfileException(text) {
   if (hasDisallowedShellStructure(text)) return false;
   const tokens = tokenizeCommand(text);
   if (!isSignerExecutable(tokens[0], tokens[1])) return false;
-  if (parseKeyfileValues(text).length === 0) return false;
-  return allKeyPathRefsAreKeyfileValues(text);
+  const { values, remainder } = walkKeyfileValues(text);
+  if (values.length === 0) return false;
+  return !referencesKeyPath(remainder);
 }
 
 function collectStringLeaves(value, out, parentKey = '') {
@@ -242,11 +232,10 @@ function collectPreToolSources(event) {
   ];
 }
 
-function sourceReferencesKeyPath(text) {
+function sourceReferencesKeyPath(text, isCommandString) {
   if (!text) return false;
-  if (referencesKeyPath(text)) return true;
-  if (keyPathValueMatches(text)) return true;
-  return false;
+  if (isCommandString) return referencesKeyPath(text);
+  return keyPathValueMatches(text);
 }
 
 function collectPreToolText(event) {
@@ -299,7 +288,7 @@ function handlePreToolUse(event) {
     return;
   }
   for (const source of collectPreToolSources(event)) {
-    if (!sourceReferencesKeyPath(source.text)) continue;
+    if (!sourceReferencesKeyPath(source.text, source.isCommandString)) continue;
     if (source.isCommandString && signerKeyfileException(source.text)) continue;
     denyPreToolUse();
     return;
