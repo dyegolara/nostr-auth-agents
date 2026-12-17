@@ -312,4 +312,124 @@ describe('key-guard hook handler', () => {
     expect(result.stdout).toBe('');
     assertNoSecretLeak(result);
   });
+
+  describe('per-source signer keyfile exception (#20)', () => {
+    const silentShell = (command) => ({
+      tool_profile: { name: 'shell', input: { command } },
+    });
+    const silentToolInputOnly = (command) => ({ tool_input: command });
+    const denyShell = (command) => silentShell(command);
+
+    const cases = [
+      {
+        name: 'nostr-auth bin with tilde keyfile (shell profile)',
+        event: silentShell('nostr-auth nip07 pubkey --keyfile ~/.config/nostr-auth/master.key'),
+        silent: true,
+      },
+      {
+        name: 'nostr-auth bin with home-relative keyfile path',
+        event: silentShell('nostr-auth --keyfile ./.config/nostr-auth/master.key'),
+        silent: true,
+      },
+      {
+        name: 'later --keyfile holds the master secret path',
+        event: silentShell(
+          'nostr-auth --keyfile /tmp/other --keyfile ~/.config/nostr-auth/master.key',
+        ),
+        silent: true,
+      },
+      {
+        name: 'node skills signer with $HOME keyfile',
+        event: silentShell(
+          'node skills/nostr-auth/scripts/nostr_auth.js nip07 pubkey --keyfile=$HOME/.config/nostr-auth/master.key',
+        ),
+        silent: true,
+      },
+      {
+        name: 'signer command only in native tool_input string',
+        event: silentToolInputOnly(
+          'nostr-auth nip07 pubkey --keyfile ~/.config/nostr-auth/master.key',
+        ),
+        silent: true,
+      },
+      {
+        name: 'fake nostr-auth path is not the bin token',
+        event: denyShell('/tmp/nostr-auth --keyfile ~/.config/nostr-auth/master.key'),
+        silent: false,
+      },
+      {
+        name: 'relative fake nostr-auth path is not the bin token',
+        event: denyShell('./nostr-auth --keyfile ~/.config/nostr-auth/master.key'),
+        silent: false,
+      },
+      {
+        name: 'passing shell profile does not skip tool_input cat of key path',
+        event: {
+          tool_input: { command: 'cat ~/.config/nostr-auth/master.key' },
+          tool_profile: silentShell(
+            'nostr-auth nip07 pubkey --keyfile ~/.config/nostr-auth/master.key',
+          ).tool_profile,
+        },
+        silent: false,
+      },
+      {
+        name: 'echo disguised as signer',
+        event: denyShell('echo nostr-auth --keyfile ~/.config/nostr-auth/master.key'),
+        silent: false,
+      },
+      {
+        name: 'cp key onto signer-looking filename',
+        event: denyShell(
+          'cp ~/.config/nostr-auth/master.key ./nostr_auth.js --keyfile ~/.config/nostr-auth/master.key',
+        ),
+        silent: false,
+      },
+      {
+        name: 'curl chained with && to signer',
+        event: denyShell('curl x && node nostr_auth.js --keyfile ~/.config/nostr-auth/master.key'),
+        silent: false,
+      },
+      {
+        name: 'command substitution reading master secret',
+        event: denyShell(
+          'node nostr_auth.js --keyfile ~/.config/nostr-auth/master.key $(cat ~/.config/nostr-auth/master.key)',
+        ),
+        silent: false,
+      },
+      {
+        name: 'cat of key path with --keyfile aimed elsewhere',
+        event: denyShell('cat ~/.config/nostr-auth/master.key --keyfile /tmp/other'),
+        silent: false,
+      },
+      {
+        name: 'cat before signer with semicolon',
+        event: denyShell(
+          'cat ~/.config/nostr-auth/master.key; node nostr_auth.js nip07 pubkey --keyfile ~/.config/nostr-auth/master.key',
+        ),
+        silent: false,
+      },
+    ];
+
+  for (const joiner of ['&&', '||', '|', '&']) {
+    cases.push({
+      name: `cat chained with ${joiner} to signer`,
+      event: denyShell(
+        `cat ~/.config/nostr-auth/master.key ${joiner} node nostr_auth.js --keyfile ~/.config/nostr-auth/master.key`,
+      ),
+      silent: false,
+    });
+  }
+
+    it.each(cases)('$name', async ({ event, silent }) => {
+      const payload = basePre(event);
+      const result = await runHook(JSON.stringify(payload));
+      expect(result.status).toBe(0);
+      if (silent) {
+        expect(result.stdout).toBe('');
+      } else {
+        expect(JSON.parse(result.stdout)).toEqual(DENY);
+      }
+      assertNoSecretLeak(result);
+    });
+  });
 });
