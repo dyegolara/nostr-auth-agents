@@ -3,6 +3,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { encode: bech32Encode } = require('../lib/bech32.js');
 
 const ROOT = path.join(__dirname, '..');
 const HANDLER = path.join(ROOT, 'hooks', 'key-guard.mjs');
@@ -11,6 +15,11 @@ const DENY = {
   decision: 'deny',
   reason:
     'This tool call would expose the nostr-auth plugin master signing key. That secret must never enter the conversation. The bundled signer reads the key file itself; use nostr-auth / nostr_auth.js instead of reading the file or passing --key.',
+};
+
+const POST_WARN = {
+  additional_context:
+    'The tool output appears to contain the nostr-auth plugin master signing key. Do not repeat, store, log, or commit it. Tell the user so they can rotate the key.',
 };
 
 let tmpHome;
@@ -50,6 +59,19 @@ function runHook(stdin, env = {}) {
 function assertNoSecretLeak(result) {
   expect(result.stdout.toLowerCase()).not.toContain(FAKE_HEX);
   expect(result.stderr.toLowerCase()).not.toContain(FAKE_HEX);
+}
+
+function basePost(overrides = {}) {
+  return {
+    hook_event_name: 'PostToolUse',
+    session_id: 's',
+    cwd: '/tmp',
+    tool_use_id: 't',
+    tool_name: 'x',
+    tool_input: {},
+    tool_result: '',
+    ...overrides,
+  };
 }
 
 function basePre(overrides = {}) {
@@ -126,6 +148,53 @@ describe('key-guard hook handler', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
     assertNoSecretLeak(result);
+  });
+
+  it('warns when PostToolUse result contains lowercase hex secret', async () => {
+    const event = basePost({ tool_result: `prefix ${FAKE_HEX} suffix` });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(POST_WARN);
+    assertNoSecretLeak(result);
+  });
+
+  it('warns when PostToolUse result contains uppercase hex secret', async () => {
+    const event = basePost({ tool_result: FAKE_HEX.toUpperCase() });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(POST_WARN);
+    assertNoSecretLeak(result);
+  });
+
+  it('warns when PostToolUse result contains the nsec encoding', async () => {
+    const nsec = bech32Encode('nsec', Buffer.from(FAKE_HEX, 'hex'));
+    const event = basePost({ tool_result: `leaked: ${nsec}` });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(POST_WARN);
+    assertNoSecretLeak(result);
+  });
+
+  it('has no PostToolUse opinion when the master secret file is missing', async () => {
+    const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nostr-key-guard-empty-'));
+    try {
+      const event = basePost({ tool_result: FAKE_HEX });
+      const result = await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [HANDLER], {
+          cwd: ROOT,
+          env: { ...process.env, HOME: emptyHome },
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (c) => (stdout += c));
+        child.stderr.on('data', (c) => (stderr += c));
+        child.on('error', reject);
+        child.stdin.write(JSON.stringify(event));
+        child.stdin.end();
+        child.on('close', (status) => resolve({ status, stdout, stderr }));
+      });
+      expect(result.stdout).toBe('');
+      assertNoSecretLeak(result);
+    } finally {
+      fs.rmSync(emptyHome, { recursive: true, force: true });
+    }
   });
 
   it('has no opinion on an unrelated shell command', async () => {

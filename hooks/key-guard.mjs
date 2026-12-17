@@ -1,8 +1,16 @@
+import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { encode: bech32Encode } = require('../lib/bech32.js');
+
 const DENY_REASON =
   'This tool call would expose the nostr-auth plugin master signing key. That secret must never enter the conversation. The bundled signer reads the key file itself; use nostr-auth / nostr_auth.js instead of reading the file or passing --key.';
+
+const POST_CONTEXT =
+  'The tool output appears to contain the nostr-auth plugin master signing key. Do not repeat, store, log, or commit it. Tell the user so they can rotate the key.';
 
 const REL_KEY_SUFFIX = path.join('.config', 'nostr-auth', 'master.key');
 
@@ -90,6 +98,40 @@ function denyPreToolUse() {
   process.stdout.write(JSON.stringify({ decision: 'deny', reason: DENY_REASON }));
 }
 
+function readMasterHex() {
+  try {
+    const raw = readFileSync(defaultKeyPath(), 'utf8').trim();
+    if (!/^[0-9a-fA-F]{64}$/.test(raw)) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+function collectPostToolText(event) {
+  const chunks = [];
+  if (event.tool_result !== undefined) chunks.push(event.tool_result);
+  if (event.tool_profile?.result !== undefined) chunks.push(event.tool_profile.result);
+  return textBlob(chunks);
+}
+
+function outputContainsMasterSecret(text, hex) {
+  if (!text || !hex) return false;
+  const hexLower = hex.toLowerCase();
+  if (text.toLowerCase().includes(hexLower)) return true;
+  const nsec = bech32Encode('nsec', Buffer.from(hex, 'hex'));
+  if (text.includes(nsec)) return true;
+  return false;
+}
+
+function handlePostToolUse(event) {
+  const hex = readMasterHex();
+  if (!hex) return;
+  const text = collectPostToolText(event);
+  if (!outputContainsMasterSecret(text, hex)) return;
+  process.stdout.write(JSON.stringify({ additional_context: POST_CONTEXT }));
+}
+
 function handlePreToolUse(event) {
   const text = collectPreToolText(event);
   if (referencesRawKeyCli(text)) {
@@ -118,6 +160,7 @@ function main() {
       return;
     }
     if (name === 'PostToolUse') {
+      handlePostToolUse(event);
       return;
     }
   } catch {
