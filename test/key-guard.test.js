@@ -176,20 +176,8 @@ describe('key-guard hook handler', () => {
     const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nostr-key-guard-empty-'));
     try {
       const event = basePost({ tool_result: FAKE_HEX });
-      const result = await new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, [HANDLER], {
-          cwd: ROOT,
-          env: { ...process.env, HOME: emptyHome },
-        });
-        let stdout = '';
-        let stderr = '';
-        child.stdout.on('data', (c) => (stdout += c));
-        child.stderr.on('data', (c) => (stderr += c));
-        child.on('error', reject);
-        child.stdin.write(JSON.stringify(event));
-        child.stdin.end();
-        child.on('close', (status) => resolve({ status, stdout, stderr }));
-      });
+      const result = await runHook(JSON.stringify(event), { HOME: emptyHome });
+      expect(result.status).toBe(0);
       expect(result.stdout).toBe('');
       assertNoSecretLeak(result);
     } finally {
