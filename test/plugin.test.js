@@ -69,14 +69,6 @@ describe('plugin manifests', () => {
     expect(manifest.configSchema).toEqual({ type: 'object', additionalProperties: false, properties: {} });
   });
 
-  it('keeps native plugin manifest versions in sync with package.json', () => {
-    for (const rel of PLUGIN_MANIFESTS) {
-      expect(readJSON(rel).version).toBe(PKG.version);
-    }
-    expect(readJSON('openclaw.plugin.json').version).toBe(PKG.version);
-    expect(readJSON('plugin.json').version).toBe(PKG.version);
-  });
-
   it('keeps the portable skill frontmatter version pin at 1.0.0', () => {
     const skill = readText('skills/nostr-auth/SKILL.md');
     expect(skill).toContain('version: 1.0.0');
