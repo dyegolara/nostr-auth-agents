@@ -24,6 +24,14 @@ runs:
 - When using `--key` or `--single-key`, the identity sent is the one you
   specify; there is no transmission beyond that.
 
+## Agent Plugin hooks
+
+Hook-capable clients may run `hooks/key-guard.mjs` from this repo. The handler
+never writes the master secret to its output, logs, or disk. It denies tool
+calls that would read the default key file or pass `--key`, and warns if a tool
+result already contains the secret. It does not see a custom `NOSTR_AUTH_KEYFILE`
+path. See the README section **Install as an Agent Plugin** for limits.
+
 ## Limitation
 
 ### Identity

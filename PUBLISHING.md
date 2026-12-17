@@ -50,6 +50,9 @@ preflights of the affected channels.
   executable scripts for `anthropics/skills`.
 - Manifests: `.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`,
   `.mcp.json`, `skills.sh.json` (up-to-date schema with `groupings`).
+- Agent Plugins 1.1.0 (additive): root `plugin.json`, `mcp.json`,
+  `hooks.json`, and `hooks/key-guard.mjs` (portable master-key guard for
+  hook-capable clients). Native manifests above are unchanged.
 - `mock_server.js`: local "Sign in with Nostr" service (challenge → verify)
   for network-free, cost-free self-testing.
 - CI (GitHub Actions): bundle syntax, MCP boot from a clean checkout,
@@ -197,9 +200,10 @@ after approval.
 ## 7. Codex / Cursor / OpenCode (manifests)
 
 **Status**: DONE in the repo (`.codex-plugin/`, `.cursor-plugin/`, `.mcp.json`,
-`SKILL.md`). No submit portals marked pending: distribution happens via
-GitHub/npm for those who install from there. It will be reviewed if some host
-adds an official directory; nothing is blocked.
+`SKILL.md`, plus Agent Plugins `plugin.json` / `mcp.json` / `hooks.json` at the
+repo root for clients that load the 1.1.0 standard). No submit portals marked
+pending: distribution happens via GitHub/npm for those who install from there.
+It will be reviewed if some host adds an official directory; nothing is blocked.
 
 ## 8. HuggingFace — rejected
 
