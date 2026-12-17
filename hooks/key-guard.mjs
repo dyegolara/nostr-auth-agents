@@ -163,26 +163,14 @@ function signerKeyfileException(text) {
   return allKeyPathRefsAreKeyfileValues(text);
 }
 
-function collectStringLeaves(value, out) {
-  if (typeof value === 'string') {
-    out.push(value);
-    return;
-  }
-  if (value && typeof value === 'object') {
-    for (const v of Object.values(value)) {
-      collectStringLeaves(v, out);
-    }
-  }
-}
-
-function collectStringLeavesWithKeys(value, parentKey, out) {
+function collectStringLeaves(value, out, parentKey = '') {
   if (typeof value === 'string') {
     out.push({ text: value, key: parentKey });
     return;
   }
   if (value && typeof value === 'object') {
     for (const [k, v] of Object.entries(value)) {
-      collectStringLeavesWithKeys(v, k, out);
+      collectStringLeaves(v, out, k);
     }
   }
 }
@@ -194,15 +182,15 @@ function toolInputSources(toolInput) {
   }
   const sources = [];
   const leaves = [];
-  collectStringLeavesWithKeys(toolInput, '', leaves);
+  collectStringLeaves(toolInput, leaves);
   for (const { text, key } of leaves) {
     const isCommandString = key === 'command';
     sources.push({ text, isCommandString });
   }
   let remainder = JSON.stringify(toolInput);
-  const leafTexts = leaves.map((l) => l.text);
-  for (const leaf of leafTexts) {
-    remainder = remainder.split(leaf).join('');
+  for (const { text } of leaves) {
+    const encoded = JSON.stringify(text);
+    remainder = remainder.split(encoded).join('');
   }
   if (referencesKeyPath(remainder)) {
     sources.push({ text: JSON.stringify(toolInput), isCommandString: false });
@@ -210,20 +198,37 @@ function toolInputSources(toolInput) {
   return sources;
 }
 
+function fileModifyOperationPaths(operations) {
+  const paths = [];
+  if (!Array.isArray(operations)) return paths;
+  for (const op of operations) {
+    if (op && typeof op.path === 'string') paths.push(op.path);
+    if (op && typeof op.from === 'string') paths.push(op.from);
+    if (op && typeof op.to === 'string') paths.push(op.to);
+  }
+  return paths;
+}
+
 function profileInputSources(profile) {
   if (!profile?.input) return [];
   const sources = [];
   const input = profile.input;
-  if (typeof input.path === 'string') {
+  const toolName = profile.name;
+  if (toolName === 'file.read' && typeof input.path === 'string') {
     sources.push({ text: input.path, isCommandString: false });
   }
-  if (typeof input.command === 'string') {
+  if (toolName === 'file.modify') {
+    for (const p of fileModifyOperationPaths(input.operations)) {
+      sources.push({ text: p, isCommandString: false });
+    }
+  }
+  if (toolName === 'shell' && typeof input.command === 'string') {
     sources.push({ text: input.command, isCommandString: true });
   }
-  if (profile.name === 'mcp' && input.arguments !== undefined) {
+  if (toolName === 'mcp' && input.arguments !== undefined) {
     const mcpLeaves = [];
     collectStringLeaves(input.arguments, mcpLeaves);
-    for (const text of mcpLeaves) {
+    for (const { text } of mcpLeaves) {
       sources.push({ text, isCommandString: false });
     }
   }
