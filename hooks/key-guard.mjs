@@ -62,8 +62,6 @@ function referencesRawKeyCli(text) {
   return RAW_KEY_PATTERN.test(text || '');
 }
 
-const SHELL_CHAIN_SPLIT = /\s*(?:&&|\|\||[;|&])\s*/;
-
 function stripKeyPathNeedles(text) {
   let s = text || '';
   for (const needle of keyPathNeedles()) {
@@ -72,13 +70,76 @@ function stripKeyPathNeedles(text) {
   return s;
 }
 
-function isBundledSignerCommand(text) {
-  const cleaned = stripKeyPathNeedles(text);
-  if (!cleaned.trim()) return false;
-  if (/\bnostr-auth\b/.test(cleaned)) return true;
-  if (/nostr_auth\.js/.test(cleaned)) return true;
-  if (/skills\/nostr-auth\/scripts\/nostr_auth\.js/.test(cleaned)) return true;
+const SHELL_CONTROL_AFTER_KEY_NORM = /[`\n;|&<>]|\$\(|\$\{/;
+
+function hasDisallowedShellStructure(text) {
+  const normalized = stripKeyPathNeedles(text);
+  return SHELL_CONTROL_AFTER_KEY_NORM.test(normalized);
+}
+
+function tokenizeCommand(text) {
+  const tokens = [];
+  const s = (text || '').trim();
+  let i = 0;
+  while (i < s.length) {
+    while (i < s.length && /\s/.test(s[i])) i++;
+    if (i >= s.length) break;
+    const q = s[i];
+    if (q === '"' || q === "'") {
+      i++;
+      let tok = '';
+      while (i < s.length && s[i] !== q) tok += s[i++];
+      if (i < s.length) i++;
+      tokens.push(tok);
+    } else {
+      let tok = '';
+      while (i < s.length && !/\s/.test(s[i])) tok += s[i++];
+      tokens.push(tok);
+    }
+  }
+  return tokens;
+}
+
+function isSignerScriptPath(p) {
+  if (!p) return false;
+  const base = path.basename(p);
+  if (base === 'nostr_auth.js') return true;
+  if (p.endsWith('/skills/nostr-auth/scripts/nostr_auth.js')) return true;
+  if (p.endsWith('/nostr_auth.js')) return true;
   return false;
+}
+
+function isSignerExecutable(argv0, argv1) {
+  if (!argv0) return false;
+  if (path.basename(argv0) === 'nostr-auth') return true;
+  if (isSignerScriptPath(argv0)) return true;
+  const nodeBase = path.basename(argv0);
+  if (nodeBase === 'node' || argv0.endsWith('/node')) {
+    return isSignerScriptPath(argv1);
+  }
+  return false;
+}
+
+function keyPathValueMatches(val) {
+  if (!val) return false;
+  if (keyPathNeedles().has(val)) return true;
+  try {
+    if (path.resolve(os.homedir(), val.replace(/^~\//, '')) === defaultKeyPath()) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function allKeyPathRefsAreKeyfileValues(text) {
+  const keyfilePattern = /--keyfile\b(?:\s*=?\s*)("([^"]*)"|'([^']*)'|([^\s"'`;&|<>]+))/gi;
+  let remainder = text || '';
+  remainder = remainder.replace(keyfilePattern, (match, _q, d1, d2, bare) => {
+    const val = d1 ?? d2 ?? bare ?? '';
+    if (keyPathValueMatches(val)) return ' ';
+    return match;
+  });
+  return !referencesKeyPath(remainder);
 }
 
 function keyfileArgument(text) {
@@ -92,8 +153,6 @@ function keyfileArgReferencesKeyPath(text) {
   if (!arg) return false;
   const needles = keyPathNeedles();
   if (needles.has(arg)) return true;
-  const abs = defaultKeyPath();
-  if (arg === abs) return true;
   try {
     if (path.resolve(os.homedir(), arg.replace(/^~\//, '')) === abs) return true;
   } catch {
@@ -102,23 +161,15 @@ function keyfileArgReferencesKeyPath(text) {
   return false;
 }
 
-function segmentSignerKeyfileOk(segment) {
-  if (referencesRawKeyCli(segment)) return false;
-  if (!referencesKeyPath(segment)) return true;
-  if (!isBundledSignerCommand(segment)) return false;
-  if (!/--keyfile\b/.test(segment)) return false;
-  return keyfileArgReferencesKeyPath(segment);
-}
-
 function signerKeyfileException(text) {
   if (!referencesKeyPath(text)) return false;
   if (referencesRawKeyCli(text)) return false;
-  const parts = text.split(SHELL_CHAIN_SPLIT).map((p) => p.trim()).filter(Boolean);
-  if (parts.length === 0) return false;
-  for (const part of parts) {
-    if (!segmentSignerKeyfileOk(part)) return false;
-  }
-  return parts.some((p) => referencesKeyPath(p));
+  if (hasDisallowedShellStructure(text)) return false;
+  const tokens = tokenizeCommand(text);
+  if (!isSignerExecutable(tokens[0], tokens[1])) return false;
+  if (!/--keyfile\b/i.test(text)) return false;
+  if (!keyfileArgReferencesKeyPath(text)) return false;
+  return allKeyPathRefsAreKeyfileValues(text);
 }
 
 function collectPreToolText(event) {
@@ -135,6 +186,15 @@ function collectPreToolText(event) {
     }
   }
   return textBlob(chunks);
+}
+
+function shellCommandsFromEvent(event) {
+  const cmds = [];
+  const profile = event.tool_profile;
+  if (profile?.name === 'shell' && typeof profile.input?.command === 'string') {
+    cmds.push(profile.input.command);
+  }
+  return cmds;
 }
 
 function denyPreToolUse() {
@@ -182,7 +242,8 @@ function handlePreToolUse(event) {
     return;
   }
   if (referencesKeyPath(text)) {
-    if (signerKeyfileException(text)) return;
+    const shellCmds = shellCommandsFromEvent(event);
+    if (shellCmds.length === 1 && signerKeyfileException(shellCmds[0])) return;
     denyPreToolUse();
   }
 }

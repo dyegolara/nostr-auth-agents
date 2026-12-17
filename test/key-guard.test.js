@@ -150,6 +150,82 @@ describe('key-guard hook handler', () => {
     assertNoSecretLeak(result);
   });
 
+  it('allows nostr-auth bin with --keyfile on the default master secret path', async () => {
+    const cmd = 'nostr-auth nip07 pubkey --keyfile ~/.config/nostr-auth/master.key';
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    assertNoSecretLeak(result);
+  });
+
+  it('allows node skills/nostr-auth/scripts/nostr_auth.js with --keyfile=$HOME path', async () => {
+    const cmd =
+      'node skills/nostr-auth/scripts/nostr_auth.js nip07 pubkey --keyfile=$HOME/.config/nostr-auth/master.key';
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    assertNoSecretLeak(result);
+  });
+
+  it('denies when nostr-auth appears only as an argument, not the executable', async () => {
+    const cmd = 'echo nostr-auth --keyfile ~/.config/nostr-auth/master.key';
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  it('denies cp of the master secret path into a signer-looking filename', async () => {
+    const cmd =
+      'cp ~/.config/nostr-auth/master.key ./nostr_auth.js --keyfile ~/.config/nostr-auth/master.key';
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  it('denies curl chained with && to a signer keyfile invocation', async () => {
+    const cmd = 'curl x && node nostr_auth.js --keyfile ~/.config/nostr-auth/master.key';
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  it('denies command substitution that reads the master secret path', async () => {
+    const cmd =
+      'node nostr_auth.js --keyfile ~/.config/nostr-auth/master.key $(cat ~/.config/nostr-auth/master.key)';
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  it('denies signer with --keyfile and a separate read of the master secret path', async () => {
+    const cmd =
+      'node nostr_auth.js --keyfile ~/.config/nostr-auth/master.key cat ~/.config/nostr-auth/master.key';
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
   it('denies cat of the master secret path when --keyfile points elsewhere', async () => {
     const event = basePre({
       tool_profile: {
