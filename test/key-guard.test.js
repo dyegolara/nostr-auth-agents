@@ -1,15 +1,40 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const ROOT = path.join(__dirname, '..');
 const HANDLER = path.join(ROOT, 'hooks', 'key-guard.mjs');
+const FAKE_HEX = '0123456789abcdef'.repeat(4);
+const DENY = {
+  decision: 'deny',
+  reason:
+    'This tool call would expose the nostr-auth plugin master signing key. That secret must never enter the conversation. The bundled signer reads the key file itself; use nostr-auth / nostr_auth.js instead of reading the file or passing --key.',
+};
+
+let tmpHome;
+
+beforeEach(() => {
+  tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nostr-key-guard-'));
+  const keyPath = path.join(tmpHome, '.config', 'nostr-auth', 'master.key');
+  fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+  fs.writeFileSync(keyPath, `${FAKE_HEX}\n`, { mode: 0o600 });
+});
+
+afterEach(() => {
+  fs.rmSync(tmpHome, { recursive: true, force: true });
+});
+
+function keyPathInHome() {
+  return path.join(tmpHome, '.config', 'nostr-auth', 'master.key');
+}
 
 function runHook(stdin, env = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [HANDLER], {
       cwd: ROOT,
-      env: { ...process.env, ...env },
+      env: { ...process.env, HOME: tmpHome, ...env },
     });
     let stdout = '';
     let stderr = '';
@@ -22,11 +47,93 @@ function runHook(stdin, env = {}) {
   });
 }
 
+function assertNoSecretLeak(result) {
+  expect(result.stdout.toLowerCase()).not.toContain(FAKE_HEX);
+  expect(result.stderr.toLowerCase()).not.toContain(FAKE_HEX);
+}
+
+function basePre(overrides = {}) {
+  return {
+    hook_event_name: 'PreToolUse',
+    session_id: 's',
+    cwd: '/tmp',
+    tool_use_id: 't',
+    tool_name: 'x',
+    tool_input: {},
+    ...overrides,
+  };
+}
+
 describe('key-guard hook handler', () => {
   it('exits 0 with no output on malformed stdin', async () => {
     const result = await runHook('not json {{{');
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe('');
+  });
+
+  it('denies file.read on the master secret path', async () => {
+    const event = basePre({
+      tool_profile: {
+        name: 'file.read',
+        input: { path: keyPathInHome() },
+      },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  it('denies shell cat of the default master secret path', async () => {
+    const event = basePre({
+      tool_profile: {
+        name: 'shell',
+        input: { command: 'cat ~/.config/nostr-auth/master.key' },
+      },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  it('denies when native tool_input alone references the key file', async () => {
+    const event = basePre({
+      tool_input: { path: '~/.config/nostr-auth/master.key' },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  it('denies --key with 64 hex characters', async () => {
+    for (const flag of [`--key ${FAKE_HEX}`, `--key=${FAKE_HEX}`, `--KEY ${FAKE_HEX.toUpperCase()}`]) {
+      const event = basePre({
+        tool_profile: { name: 'shell', input: { command: `node foo.js ${flag}` } },
+      });
+      const result = await runHook(JSON.stringify(event));
+      expect(JSON.parse(result.stdout)).toEqual(DENY);
+      assertNoSecretLeak(result);
+    }
+  });
+
+  it('allows the bundled signer with --keyfile pointing at the master secret path', async () => {
+    const cmd = `node ${path.join(ROOT, 'nostr_auth.js')} nip07 pubkey --keyfile ~/.config/nostr-auth/master.key`;
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    assertNoSecretLeak(result);
+  });
+
+  it('has no opinion on an unrelated shell command', async () => {
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: 'echo hello' } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(result.stdout).toBe('');
+    assertNoSecretLeak(result);
   });
 });
