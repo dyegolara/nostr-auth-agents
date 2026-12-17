@@ -150,6 +150,41 @@ describe('key-guard hook handler', () => {
     assertNoSecretLeak(result);
   });
 
+  it('denies cat of the master secret path when --keyfile points elsewhere', async () => {
+    const event = basePre({
+      tool_profile: {
+        name: 'shell',
+        input: { command: 'cat ~/.config/nostr-auth/master.key --keyfile /tmp/other' },
+      },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  it('denies chained read of the master secret path before a signer invocation', async () => {
+    const cmd =
+      'cat ~/.config/nostr-auth/master.key; node nostr_auth.js nip07 pubkey --keyfile ~/.config/nostr-auth/master.key';
+    const event = basePre({
+      tool_profile: { name: 'shell', input: { command: cmd } },
+    });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(DENY);
+    assertNoSecretLeak(result);
+  });
+
+  for (const joiner of ['&&', '||', '|', '&']) {
+    it(`denies master secret read chained with ${joiner} to a signer invocation`, async () => {
+      const cmd = `cat ~/.config/nostr-auth/master.key ${joiner} node nostr_auth.js --keyfile ~/.config/nostr-auth/master.key`;
+      const event = basePre({
+        tool_profile: { name: 'shell', input: { command: cmd } },
+      });
+      const result = await runHook(JSON.stringify(event));
+      expect(JSON.parse(result.stdout)).toEqual(DENY);
+      assertNoSecretLeak(result);
+    });
+  }
+
   it('warns when PostToolUse result contains lowercase hex secret', async () => {
     const event = basePost({ tool_result: `prefix ${FAKE_HEX} suffix` });
     const result = await runHook(JSON.stringify(event));

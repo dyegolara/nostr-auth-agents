@@ -62,20 +62,63 @@ function referencesRawKeyCli(text) {
   return RAW_KEY_PATTERN.test(text || '');
 }
 
+const SHELL_CHAIN_SPLIT = /\s*(?:&&|\|\||[;|&])\s*/;
+
+function stripKeyPathNeedles(text) {
+  let s = text || '';
+  for (const needle of keyPathNeedles()) {
+    s = s.split(needle).join(' ');
+  }
+  return s;
+}
+
 function isBundledSignerCommand(text) {
-  if (!text) return false;
-  if (/\bnostr-auth\b/.test(text)) return true;
-  if (/nostr_auth\.js/.test(text)) return true;
-  if (/skills\/nostr-auth\/scripts\/nostr_auth\.js/.test(text)) return true;
+  const cleaned = stripKeyPathNeedles(text);
+  if (!cleaned.trim()) return false;
+  if (/\bnostr-auth\b/.test(cleaned)) return true;
+  if (/nostr_auth\.js/.test(cleaned)) return true;
+  if (/skills\/nostr-auth\/scripts\/nostr_auth\.js/.test(cleaned)) return true;
   return false;
 }
 
+function keyfileArgument(text) {
+  const m = (text || '').match(/--keyfile\b(?:\s*=?\s*)("([^"]*)"|'([^']*)'|([^\s;|&"']+))/i);
+  if (!m) return null;
+  return m[2] ?? m[3] ?? m[4] ?? null;
+}
+
+function keyfileArgReferencesKeyPath(text) {
+  const arg = keyfileArgument(text);
+  if (!arg) return false;
+  const needles = keyPathNeedles();
+  if (needles.has(arg)) return true;
+  const abs = defaultKeyPath();
+  if (arg === abs) return true;
+  try {
+    if (path.resolve(os.homedir(), arg.replace(/^~\//, '')) === abs) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function segmentSignerKeyfileOk(segment) {
+  if (referencesRawKeyCli(segment)) return false;
+  if (!referencesKeyPath(segment)) return true;
+  if (!isBundledSignerCommand(segment)) return false;
+  if (!/--keyfile\b/.test(segment)) return false;
+  return keyfileArgReferencesKeyPath(segment);
+}
+
 function signerKeyfileException(text) {
-  if (!isBundledSignerCommand(text)) return false;
-  if (!/--keyfile\b/.test(text)) return false;
   if (!referencesKeyPath(text)) return false;
   if (referencesRawKeyCli(text)) return false;
-  return true;
+  const parts = text.split(SHELL_CHAIN_SPLIT).map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return false;
+  for (const part of parts) {
+    if (!segmentSignerKeyfileOk(part)) return false;
+  }
+  return parts.some((p) => referencesKeyPath(p));
 }
 
 function collectPreToolText(event) {
