@@ -163,7 +163,7 @@ function outputContainsMasterSecret(text, hex) {
   const hexLower = hex.toLowerCase();
   if (text.toLowerCase().includes(hexLower)) return true;
   const nsec = bech32Encode('nsec', Buffer.from(hex, 'hex'));
-  if (text.includes(nsec)) return true;
+  if (text.toLowerCase().includes(nsec.toLowerCase())) return true;
   return false;
 }
 

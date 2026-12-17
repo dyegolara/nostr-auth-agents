@@ -207,6 +207,14 @@ describe('key-guard hook handler', () => {
     assertNoSecretLeak(result);
   });
 
+  it('warns when PostToolUse result contains the nsec encoding in uppercase', async () => {
+    const nsec = bech32Encode('nsec', Buffer.from(FAKE_HEX, 'hex'));
+    const event = basePost({ tool_result: nsec.toUpperCase() });
+    const result = await runHook(JSON.stringify(event));
+    expect(JSON.parse(result.stdout)).toEqual(POST_WARN);
+    assertNoSecretLeak(result);
+  });
+
   it('has no PostToolUse opinion when the master secret file is missing', async () => {
     const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nostr-key-guard-empty-'));
     try {
