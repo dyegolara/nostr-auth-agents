@@ -12,6 +12,7 @@ jobs:
       - run: npm audit --omit=dev
       - run: node --check skills/nostr-auth/scripts/nostr_auth.js
       - run: node --check mcp/server.js
+      - run: node --check hooks/key-guard.mjs
       - name: Boot MCP server from clean checkout (no install)
         run: |
           printf '%s\n' \
